@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>FNAF AR: Ultra Edition</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Arial', sans-serif; color: white; user-select: none; }
+        canvas { display: block; }
+    </style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+// --- Состояние игры ---
+let gameState = "LOADING"; 
+let timer = 0;
+let money = 200;
+let matchCount = 0;
+let workshopIdx = 0;
+let enemyInGame = null;
+let gameTimer = 0;
+let animDistance = 150;
+let isRunning = false;
+let flashlightPos = "CENTER";
+let enemySide = "CENTER";
+
+// --- Данные аниматроников ---
+const animatronics = [
+    { name: "Freddy", price: 0, owned: true, id: "freddy", file: "image_1766759606013" },
+    { name: "Bonnie", price: 150, owned: false, id: "bonnie", file: "image_1766759758615" },
+    { name: "Chica", price: 150, owned: false, id: "chica", file: "image_1766759807195" },
+    { name: "Toy Freddy", price: 300, owned: false, id: "t_freddy", file: "image_1766832870910" },
+    { name: "Toy Bonnie", price: 300, owned: false, id: "t_bonnie", file: "image_1766832988033" },
+    { name: "Toy Chica", price: 300, owned: false, id: "t_чика", file: "image_1766832917177" }
+];
+
+// --- Загрузка изображений ---
+const images = {};
+animatronics.forEach(a => {
+    images[a.id] = new Image();
+    images[a.id].src = a.file + ".png";
+});
+// Отдельная текстура для атаки Той Бонни
+images["t_bonnie_attack"] = new Image();
+images["t_bonnie_attack"].src = "image_1766833004550.png";
+
+// --- ФУНКЦИИ СОХРАНЕНИЯ (Мини-обновление) ---
+function saveGame() {
+    const data = {
+        money: money,
+        matchCount: matchCount,
+        ownedState: animatronics.map(a => a.owned)
+    };
+    localStorage.setItem('fnaf_ar_save', JSON.stringify(data));
+}
+
+function loadGame() {
+    const saved = localStorage.getItem('fnaf_ar_save');
+    if (saved) {
+        const data = JSON.parse(saved);
+        money = data.money;
+        matchCount = data.matchCount;
+        data.ownedState.forEach((isOwned, index) => {
+            if (animatronics[index]) animatronics[index].owned = isOwned;
+        });
+    }
+}
+
+// Сразу загружаем прогресс
+loadGame();
+
+// --- Управление ---
+window.addEventListener('mousedown', (e) => {
+    const x = e.clientX;
+    const y = e.clientY;
+
+    if (gameState === "WORKSHOP") {
+        // Кнопки-стрелки
+        if (x < 120) workshopIdx = (workshopIdx > 0) ? workshopIdx - 1 : animatronics.length - 1;
+        if (x > canvas.width - 120) workshopIdx = (workshopIdx < animatronics.length - 1) ? workshopIdx + 1 : 0;
+        
+        // Покупка
+        if (y > canvas.height - 150 && y < canvas.height - 90) {
+            let cur = animatronics[workshopIdx];
+            if (!cur.owned && money >= cur.price) { 
+                money -= cur.price; 
+                cur.owned = true; 
+                saveGame(); // Автосохранение
+            }
+        }
+        // Старт
+        if (y > canvas.height - 80) startGame();
+    } 
+    else if (gameState === "GAME") {
+        if (y > canvas.height - 100) useShocker();
+        else {
+            if (x < canvas.width / 3) flashlightPos = "LEFT";
+            else if (x > (canvas.width / 3) * 2) flashlightPos = "RIGHT";
+            else flashlightPos = "CENTER";
+        }
+    }
+});
+
+function startGame() {
+    gameState = "GAME";
+    gameTimer = 0;
+    animDistance = 150;
+    isRunning = false;
+    matchCount++;
+    saveGame(); // Сохраняем номер катки
+
+    // Цикличность позиций
+    let cycle = (matchCount - 1) % 6;
+    if (cycle < 2) enemySide = "CENTER";
+    else if (cycle < 4) enemySide = "RIGHT";
+    else enemySide = "LEFT";
+
+    // Шанс появления (10% на купленных)
+    enemyInGame = animatronics[0]; 
+    for (let i = 1; i < animatronics.length; i++) {
+        if (animatronics[i].owned && Math.random() < 0.10) {
+            enemyInGame = animatronics[i];
+            break;
+        }
+    }
+}
+
+function useShocker() {
+    if (isRunning && animDistance < 50 && flashlightPos === enemySide) {
+        gameState = "WIN"; 
+        money += 50; 
+        timer = 0;
+        saveGame(); // Сохраняем выигрыш
+    }
+}
+
+// --- Цикл Отрисовки ---
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    timer++;
+
+    if (gameState === "LOADING") {
+        ctx.fillStyle = "white";
+        ctx.font = "20px Courier New";
+        ctx.fillText("SYSTEM LOADING...", canvas.width/2 - 80, canvas.height/2);
+        if (timer > 300) { gameState = "WORKSHOP"; timer = 0; }
+    }
+
+    else if (gameState === "WORKSHOP") {
+        let cur = animatronics[workshopIdx];
+        let img = images[cur.id];
+        
+        if (img.complete) {
+            ctx.drawImage(img, canvas.width/2 - 150, canvas.height/2 - 180, 300, 400);
+        }
+
+        ctx.fillStyle = "white";
+        ctx.font = "30px Arial";
+        ctx.fillText(cur.name, canvas.width/2 - 60, canvas.height/2 - 210);
+        ctx.font = "20px Arial";
+        ctx.fillText(`Баланс: $${money}`, 20, 40);
+        ctx.fillText(`Катка: ${matchCount + 1}`, 20, 70);
+
+        if (!cur.owned) {
+            ctx.fillStyle = "orange";
+            ctx.fillRect(canvas.width/2 - 80, canvas.height - 140, 160, 40);
+            ctx.fillStyle = "black";
+            ctx.fillText(`КУПИТЬ: $${cur.price}`, canvas.width/2 - 70, canvas.height - 113);
+        }
+
+        ctx.fillStyle = "rgba(255,255,255,0.3)";
+        ctx.beginPath(); ctx.moveTo(40, canvas.height/2); ctx.lineTo(80, canvas.height/2-30); ctx.lineTo(80, canvas.height/2+30); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(canvas.width-40, canvas.height/2); ctx.lineTo(canvas.width-80, canvas.height/2-30); ctx.lineTo(canvas.width-80, canvas.height/2+30); ctx.fill();
+
+        ctx.fillStyle = "#11ff11";
+        ctx.fillRect(0, canvas.height - 70, canvas.width, 70);
+        ctx.fillStyle = "black";
+        ctx.font = "bold 25px Arial";
+        ctx.fillText("ИГРАТЬ", canvas.width/2 - 45, canvas.height - 25);
+    }
+
+    else if (gameState === "GAME") {
+        gameTimer++;
+        ctx.fillStyle = "#050505";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Фонарик
+        let gradX = (flashlightPos === "LEFT") ? canvas.width*0.2 : (flashlightPos === "RIGHT" ? canvas.width*0.8 : canvas.width/2);
+        let grd = ctx.createRadialGradient(gradX, canvas.height/2, 50, gradX, canvas.height/2, 450);
+        grd.addColorStop(0, "rgba(255, 255, 240, 0.2)");
+        grd.addColorStop(1, "transparent");
+        ctx.fillStyle = grd;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Атака через 10 секунд
+        if (gameTimer > 600) {
+            isRunning = true;
+            animDistance -= 1.5;
+
+            if (flashlightPos === enemySide) {
+                let imgKey = (enemyInGame.id === "t_bonnie") ? "t_bonnie_attack" : enemyInGame.id;
+                let img = images[imgKey];
+                
+                if (img.complete) {
+                    let size = (175 - animDistance) * 4.5;
+                    let xPos = (enemySide === "LEFT") ? canvas.width*0.2 : (enemySide === "RIGHT" ? canvas.width*0.8 : canvas.width/2);
+                    ctx.drawImage(img, xPos - size/2, canvas.height/2 - size/2, size, size);
+                }
+            }
+            if (animDistance <= 0) { gameState = "JUMPSCARE"; timer = 0; }
+        }
+
+        ctx.fillStyle = "rgba(0, 150, 255, 0.8)";
+        ctx.fillRect(40, canvas.height - 90, canvas.width - 80, 60);
+        ctx.fillStyle = "white";
+        ctx.font = "20px Arial";
+        ctx.fillText("ЭЛЕКТРОШОКЕР", canvas.width/2 - 80, canvas.height - 52);
+    }
+
+    else if (gameState === "WIN") {
+        ctx.fillStyle = "black"; ctx.fillRect(0,0, canvas.width, canvas.height);
+        ctx.fillStyle = "#00ff00"; ctx.font = "30px Arial";
+        ctx.fillText("ПОБЕДА! +$50", canvas.width/2 - 100, canvas.height/2);
+        if (timer > 300) { gameState = "WORKSHOP"; timer = 0; }
+    }
+
+    else if (gameState === "JUMPSCARE") {
+        ctx.fillStyle = "#200"; ctx.fillRect(0,0, canvas.width, canvas.height);
+        ctx.fillStyle = "red"; ctx.font = "bold 40px Arial";
+        ctx.fillText("ВАС ПОЙМАЛИ!", canvas.width/2 - 140, canvas.height/2);
+        if (timer > 120) { gameState = "WORKSHOP"; timer = 0; }
+    }
+
+    requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>
